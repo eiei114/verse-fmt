@@ -400,6 +400,16 @@ fn a_write_failure_is_an_execution_error_and_leaves_staged_files_unwritten() {
     // exact spelling is not asserted — a temp directory can be reported
     // verbatim (`\\?\…`) or short-named (`RUNNER~1`) depending on the host.
     assert!(stderr.contains('\\'), "{stderr}");
+    // The write-stage marker is part of the text contract: exactly once, on
+    // the first line so a multi-line batch report stays greppable, and never
+    // a marker for a stage that did not decide this failure.
+    assert_eq!(stderr.matches("[stage=write]").count(), 1, "{stderr}");
+    assert!(
+        stderr.lines().next().unwrap().contains("[stage=write]"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("[stage=discovery]"), "{stderr}");
+    assert!(!stderr.contains("[stage=reporting]"), "{stderr}");
     assert_eq!(fs::read(root.join("a.verse")).unwrap(), b"A:=1\n");
     assert_eq!(fs::read(root.join("z.verse")).unwrap(), b"Z:=2\n");
 
@@ -440,6 +450,22 @@ fn a_write_failure_is_an_execution_error_and_leaves_staged_files_unwritten() {
     let message = errors[0]["message"].as_str().unwrap();
     assert!(message.contains("read-only file"), "{report}");
     assert_relative(message, &report);
+    // Stage and class markers are text-only; the machine copy of the same
+    // diagnostic keeps its documented marker-free shape.
+    assert!(!message.contains("[stage="), "{report}");
+    assert!(!message.contains("[class="), "{report}");
+
+    // No write is attempted under `--check`, so no write-stage marker may
+    // appear. Both sources analyze cleanly (would-format, not refused), so
+    // this run carries no stage marker at all.
+    let check = run(root, &[".", "--check"]);
+    assert_eq!(check.status.code(), Some(1), "{check:?}");
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(!output.contains("[stage="), "{output}");
 }
 
 /// Diagnostics built from absolute paths keep their host spelling on stderr and
