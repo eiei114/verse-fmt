@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -361,6 +361,105 @@ fn discovery_failures_still_emit_an_envelope_with_null_path() {
             .unwrap()
             .contains("missing.verse")
     );
+}
+
+/// `(path relative to root, bytes)` for every entry under `root`, so a run that
+/// must create nothing can be compared against the directory it started from.
+fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut entries = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                entries.push((
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    fs::read(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+/// Zero eligible sources is one execution error with `path: null`, never a
+/// refusal and never an empty success: the envelope keeps the shape a discovery
+/// failure has, so a CI author can tell "this directory holds no Verse files"
+/// from "the tool refused my source" without parsing stderr. `--write` on the
+/// same directory creates nothing, and the text path keeps its wording with the
+/// one stage the code actually attributes.
+#[test]
+fn a_directory_with_no_eligible_source_reports_one_null_path_error_and_writes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    let out = run(root, &[".", "--check", "--output-format", "json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // `envelope` validates the bytes against docs/diagnostics.schema.json.
+    let report = envelope(&out);
+    assert_eq!(report["files"].as_array().unwrap().len(), 0, "{report}");
+    assert_eq!(report["summary"]["filesChecked"], 0, "{report}");
+    assert_eq!(report["summary"]["filesChanged"], 0, "{report}");
+    assert_eq!(report["summary"]["filesUnchanged"], 0, "{report}");
+    assert_eq!(report["summary"]["filesRefused"], 0, "{report}");
+    assert_eq!(report["summary"]["complete"], false, "{report}");
+    let errors = report["executionErrors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{report}");
+    assert_eq!(errors[0]["path"], serde_json::Value::Null, "{report}");
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no eligible .verse files found"),
+        "{report}"
+    );
+
+    // The same directory under `--write`: still one execution error, and the
+    // directory is byte-for-byte what it was before the run.
+    let before = snapshot(root);
+    let out = run(root, &[".", "--write", "--output-format", "json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let report = envelope(&out);
+    assert_eq!(report["files"].as_array().unwrap().len(), 0, "{report}");
+    assert_eq!(report["summary"]["filesChecked"], 0, "{report}");
+    assert_eq!(report["summary"]["complete"], false, "{report}");
+    assert_eq!(
+        report["executionErrors"].as_array().unwrap().len(),
+        1,
+        "{report}"
+    );
+    assert_eq!(
+        snapshot(root),
+        before,
+        "a run with no eligible source created or replaced something"
+    );
+
+    // Text mode keeps its promise: exit 2, the same message on stderr, nothing
+    // on stdout, and only the stage the discovery path attributes.
+    let text = run(root, &[".", "--check"]);
+    assert_eq!(text.status.code(), Some(2), "{text:?}");
+    assert!(text.stdout.is_empty(), "{text:?}");
+    let stderr = String::from_utf8_lossy(&text.stderr).into_owned();
+    assert!(
+        stderr.contains("no eligible .verse files found"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("[stage=discovery]"), "{stderr}");
+    for stage in [
+        "source",
+        "lexer",
+        "parser",
+        "structure",
+        "layout",
+        "validation",
+        "write",
+        "reporting",
+    ] {
+        assert!(!stderr.contains(&format!("[stage={stage}]")), "{stderr}");
+    }
 }
 
 /// A machine message must carry no absolute spelling at all. Asserting on the
