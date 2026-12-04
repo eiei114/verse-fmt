@@ -363,21 +363,22 @@ fn discovery_failures_still_emit_an_envelope_with_null_path() {
     );
 }
 
-/// `(path relative to root, bytes)` for every entry under `root`, so a run that
-/// must create nothing can be compared against the directory it started from.
+/// `(path relative to root, bytes)` for every entry under `root`, directories
+/// included (as an empty byte vector) so a run that creates a directory is
+/// visible too, so a run that must create nothing can be compared against the
+/// directory it started from.
 fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut entries = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(&directory).unwrap() {
             let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
             if path.is_dir() {
                 pending.push(path);
+                entries.push((relative, Vec::new()));
             } else {
-                entries.push((
-                    path.strip_prefix(root).unwrap().to_path_buf(),
-                    fs::read(&path).unwrap(),
-                ));
+                entries.push((relative, fs::read(&path).unwrap()));
             }
         }
     }
@@ -426,9 +427,14 @@ fn a_directory_with_no_eligible_source_reports_one_null_path_error_and_writes_no
     assert_eq!(report["files"].as_array().unwrap().len(), 0, "{report}");
     assert_eq!(report["summary"]["filesChecked"], 0, "{report}");
     assert_eq!(report["summary"]["complete"], false, "{report}");
-    assert_eq!(
-        report["executionErrors"].as_array().unwrap().len(),
-        1,
+    let errors = report["executionErrors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{report}");
+    assert_eq!(errors[0]["path"], serde_json::Value::Null, "{report}");
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no eligible .verse files found"),
         "{report}"
     );
     assert_eq!(
