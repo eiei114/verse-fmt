@@ -206,7 +206,10 @@ impl Source {
             return Err(Failure::new(
                 Stage::Source,
                 0,
-                "source exceeds the 8 MiB limit",
+                format!(
+                    "source exceeds the {} limit",
+                    crate::limits::sizes::human(MAX_SOURCE_BYTES)
+                ),
             ));
         }
         let text = std::str::from_utf8(bytes).map_err(|e| {

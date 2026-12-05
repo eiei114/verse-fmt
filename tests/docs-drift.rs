@@ -1001,6 +1001,216 @@ fn grouped(number: usize) -> String {
     out
 }
 
+// ------------------------------------------------- limit copies in diagnostics
+
+/// The limit values a diagnostic must not restate by hand, derived from
+/// `src/documented_limits.rs` so a limit change moves this list with it: today
+/// `8 MiB`, `64 MiB`, `256 KiB`, `250000`, `10,000`, `100,000` and `512`.
+fn restated_literals() -> Vec<String> {
+    vec![
+        limits::sizes::human(limits::MAX_SOURCE_BYTES),
+        limits::sizes::human(limits::MAX_TOTAL_BYTES),
+        limits::sizes::human(limits::CONFIG_BYTES),
+        limits::MAX_TOKENS.to_string(),
+        grouped(limits::MAX_SOURCE_FILES),
+        grouped(limits::MAX_VISITED_ENTRIES),
+        limits::MAX_CST_DEPTH.to_string(),
+    ]
+}
+
+/// Every double-quoted string literal in one source file, with the line it
+/// starts on. Comments, char literals and raw strings are skipped or read with
+/// their own rules, so only message text is scanned: a number in code
+/// (`% 512`), a pinned `assert_eq!` or a comment is not a diagnostic's copy of
+/// a limit and must not fail this guard.
+fn string_literals(text: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut line = 1;
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '\n' => {
+                line += 1;
+                index += 1;
+            }
+            '/' if chars.get(index + 1) == Some(&'/') => {
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+            }
+            '/' if chars.get(index + 1) == Some(&'*') => {
+                let mut depth = 1;
+                index += 2;
+                while index < chars.len() && depth > 0 {
+                    match chars[index] {
+                        '\n' => line += 1,
+                        '/' if chars.get(index + 1) == Some(&'*') => {
+                            depth += 1;
+                            index += 1;
+                        }
+                        '*' if chars.get(index + 1) == Some(&'/') => {
+                            depth -= 1;
+                            index += 1;
+                        }
+                        _ => {}
+                    }
+                    index += 1;
+                }
+            }
+            '\'' => {
+                // A char literal ('x', '\n', '\u{…}') closes at the next quote;
+                // a lifetime or label ('a) does not, and is skipped as code.
+                let escaped = chars.get(index + 1) == Some(&'\\');
+                let closes = chars.get(index + 2) == Some(&'\'');
+                if escaped || closes {
+                    index += if escaped { 2 } else { 3 };
+                    if escaped {
+                        while index < chars.len() && chars[index] != '\'' {
+                            index += 1;
+                        }
+                        index += 1;
+                    }
+                } else {
+                    index += 1;
+                }
+            }
+            '"' => {
+                let start_line = line;
+                let mut content = String::new();
+                index += 1;
+                while index < chars.len() && chars[index] != '"' {
+                    if chars[index] == '\\'
+                        && let Some(next) = chars.get(index + 1)
+                    {
+                        if *next == '\n' {
+                            line += 1;
+                        }
+                        content.push(*next);
+                        index += 2;
+                        continue;
+                    }
+                    if chars[index] == '\n' {
+                        line += 1;
+                    }
+                    content.push(chars[index]);
+                    index += 1;
+                }
+                index += 1;
+                out.push((start_line, content));
+            }
+            'r' if index == 0 || !chars[index - 1].is_alphanumeric() && chars[index - 1] != '_' => {
+                // A raw string r"…" / r#"…"#: no escapes, closes at the quote
+                // plus the same number of hashes. Anything else starting with
+                // `r` is code.
+                let mut hashes = 0;
+                while chars.get(index + 1 + hashes) == Some(&'#') {
+                    hashes += 1;
+                }
+                if chars.get(index + 1 + hashes) != Some(&'"') {
+                    index += 1;
+                    continue;
+                }
+                let start_line = line;
+                let mut content = String::new();
+                index += 2 + hashes;
+                while let Some(ch) = chars.get(index) {
+                    if *ch == '"' && (0..hashes).all(|h| chars.get(index + 1 + h) == Some(&'#')) {
+                        index += 1 + hashes;
+                        break;
+                    }
+                    if *ch == '\n' {
+                        line += 1;
+                    }
+                    content.push(*ch);
+                    index += 1;
+                }
+                out.push((start_line, content));
+            }
+            _ => index += 1,
+        }
+    }
+    out
+}
+
+/// Every hand-written copy of a limit value in one source file's string
+/// literals, named with file and line so the fix is obvious.
+fn restated_limit_copies(name: &str, text: &str) -> Vec<String> {
+    let literals = restated_literals();
+    let mut errors = Vec::new();
+    for (start_line, literal) in string_literals(text) {
+        for forbidden in &literals {
+            if let Some(at) = literal.find(forbidden.as_str()) {
+                let line = start_line + literal[..at].matches('\n').count();
+                errors.push(format!(
+                    "{name}:{line} restates the limit value {forbidden:?} in a string \
+                     literal; build the value from src/documented_limits.rs (for example \
+                     limits::sizes::human(...) or the constant itself) so a limit change \
+                     moves every diagnostic with it"
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// The failure messages quote their limits from `src/documented_limits.rs`; a
+/// restated literal in any other source file is an unchecked copy, exactly the
+/// drift `docs/resource-limits.md` says cannot happen.
+#[test]
+fn no_source_file_restates_a_limit_in_a_message() {
+    let mut checked = 0;
+    let mut errors = Vec::new();
+    for entry in fs::read_dir(root().join("src")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if !name.ends_with(".rs") || name == "documented_limits.rs" {
+            continue;
+        }
+        checked += 1;
+        let path = format!("src/{name}");
+        errors.extend(restated_limit_copies(&path, &read(&path)));
+    }
+    assert!(checked > 0, "no src/*.rs file was scanned");
+    assert!(errors.is_empty(), "\n{}", errors.join("\n"));
+}
+
+/// The copies this guard rejects, pinned: each listed literal fails with file
+/// and line, the derived message form passes, and numbers in code, comments
+/// and pinned asserts are not message copies.
+#[test]
+fn a_hand_written_limit_copy_in_a_message_fails() {
+    // The rendered wording stays byte-identical to the documented values.
+    assert_eq!(
+        restated_literals(),
+        [
+            "8 MiB", "64 MiB", "256 KiB", "250000", "10,000", "100,000", "512"
+        ]
+    );
+    let bad = "fn read() {\n    Err(\"source exceeds the 8 MiB limit\")\n}\n";
+    let errors = restated_limit_copies("src/synthetic.rs", bad);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("src/synthetic.rs:2"), "{errors:?}");
+    assert!(errors[0].contains("8 MiB"), "{errors:?}");
+    for forbidden in restated_literals() {
+        let text = format!("let message = \"{forbidden} limit\";");
+        let errors = restated_limit_copies("src/synthetic.rs", &text);
+        assert_eq!(errors.len(), 1, "{forbidden:?} must be caught: {errors:?}");
+    }
+    // The derived form the call sites now use carries no copy.
+    let good = "format!(\"source exceeds the {} limit\", limits::sizes::human(MAX_SOURCE_BYTES))";
+    assert!(restated_limit_copies("src/synthetic.rs", good).is_empty());
+    // Numbers in code, comments and a pinned assert are not diagnostics.
+    let code = "let len = next % 512; // no 10,000 files on disk\n\
+                assert_eq!(MAX_CST_DEPTH, 512);\n\
+                let path = r\"\\\\?\\UNC\\\";\n";
+    assert!(restated_limit_copies("src/synthetic.rs", code).is_empty());
+    // A copy on a wrapped string line is named on its own line.
+    let wrapped = "let m = \"source exceeds\nthe 64 MiB total limit\";";
+    let errors = restated_limit_copies("src/synthetic.rs", wrapped);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("src/synthetic.rs:2"), "{errors:?}");
+}
+
 // ------------------------------------------------------------ grammar coverage
 
 #[derive(Clone, Copy, Debug)]

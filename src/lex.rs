@@ -231,7 +231,7 @@ pub fn scan(source: &Source) -> Result<Vec<Token>, Failure> {
             return Err(Failure::new(
                 Stage::Lexer,
                 i,
-                "source exceeds 250000 lexical tokens",
+                format!("source exceeds {MAX_TOKENS} lexical tokens"),
             ));
         }
         let start = i;

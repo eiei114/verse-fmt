@@ -84,7 +84,12 @@ pub fn resolve(explicit: Option<&Path>, virtual_path: Option<&Path>) -> Result<C
             limits::CONFIG_BYTES,
         )
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "configuration exceeds 256 KiB".to_owned())?;
+        .ok_or_else(|| {
+            format!(
+                "configuration exceeds {}",
+                limits::sizes::human(limits::CONFIG_BYTES)
+            )
+        })?;
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| "configuration must be UTF-8")?
             .trim_start_matches('\u{feff}');
