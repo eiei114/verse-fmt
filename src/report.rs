@@ -1,4 +1,4 @@
-use std::io::IsTerminal;
+use std::{ffi::OsString, io::IsTerminal};
 
 use crate::cli::Color;
 
@@ -7,17 +7,22 @@ pub fn color(mode: Color, stderr: bool) -> bool {
         Color::Always => true,
         Color::Never => false,
         Color::Auto => {
-            if std::env::var_os("NO_COLOR").is_some() {
-                return false;
-            }
             let is_terminal = if stderr {
                 std::io::stderr().is_terminal()
             } else {
                 std::io::stdout().is_terminal()
             };
-            is_terminal && enable_virtual_terminal_processing(stderr)
+            auto_color(std::env::var_os("NO_COLOR"), is_terminal)
+                && enable_virtual_terminal_processing(stderr)
         }
     }
+}
+
+/// The environment half of `Auto`: `NO_COLOR` presence — any value, including
+/// the empty string — beats terminal detection. Kept separate from the stream
+/// and Windows console decisions so the matrix is unit-testable.
+fn auto_color(no_color: Option<OsString>, terminal: bool) -> bool {
+    no_color.is_none() && terminal
 }
 
 #[cfg(windows)]
@@ -92,4 +97,24 @@ pub fn diff(
         result.push_str(&rendered);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_follows_terminal_detection_when_no_color_is_unset() {
+        assert!(auto_color(None, true));
+        assert!(!auto_color(None, false));
+    }
+
+    #[test]
+    fn no_color_presence_beats_the_terminal_flag_for_any_value() {
+        for terminal in [true, false] {
+            assert!(!auto_color(Some(OsString::from("1")), terminal));
+            // The empty string still counts as present, per no-color.org.
+            assert!(!auto_color(Some(OsString::new()), terminal));
+        }
+    }
 }
