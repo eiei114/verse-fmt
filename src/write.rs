@@ -66,8 +66,12 @@ fn stamp(file: &File) -> io::Result<Stamp> {
 }
 
 fn read_bytes(file: &mut File) -> io::Result<Vec<u8>> {
-    limits::read_bounded(file, MAX_SOURCE_BYTES)?
-        .ok_or_else(|| io::Error::other("source exceeds the 8 MiB limit"))
+    limits::read_bounded(file, MAX_SOURCE_BYTES)?.ok_or_else(|| {
+        io::Error::other(format!(
+            "source exceeds the {} limit",
+            limits::sizes::human(MAX_SOURCE_BYTES)
+        ))
+    })
 }
 
 pub struct Snapshot {

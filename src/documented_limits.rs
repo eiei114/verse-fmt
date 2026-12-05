@@ -47,3 +47,22 @@ pub const MAX_PARSE_BUDGET: Duration = Duration::from_secs(2);
 pub const MAX_CST_DEPTH: usize = 512;
 /// Most fingerprint events the shape walk may emit.
 pub const MAX_FINGERPRINT_EVENTS: usize = 1_000_000;
+
+/// Size text for diagnostics, derived from the constants above so a limit
+/// change moves every message with it. `tests/docs-drift.rs` rejects a
+/// hand-written copy of a limit value in any other `src/*.rs` string literal.
+pub mod sizes {
+    /// Render a byte count the way the diagnostics and documents write it:
+    /// whole MiB (`8 MiB`), else whole KiB (`256 KiB`), else plain bytes.
+    pub fn human(bytes: usize) -> String {
+        const MIB: usize = 1024 * 1024;
+        const KIB: usize = 1024;
+        if bytes.is_multiple_of(MIB) {
+            format!("{} MiB", bytes / MIB)
+        } else if bytes.is_multiple_of(KIB) {
+            format!("{} KiB", bytes / KIB)
+        } else {
+            format!("{bytes} bytes")
+        }
+    }
+}

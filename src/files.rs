@@ -149,7 +149,11 @@ fn add_ignore(directory: &Path, ignores: &mut Vec<Gitignore>) -> Result<bool, St
     }
     let size = fs::metadata(&file).map_err(|e| e.to_string())?.len();
     if size > limits::CONFIG_BYTES as u64 {
-        return Err(format!("{}: .gitignore exceeds 256 KiB", file.display()));
+        return Err(format!(
+            "{}: .gitignore exceeds {}",
+            file.display(),
+            limits::sizes::human(limits::CONFIG_BYTES)
+        ));
     }
     let mut builder = GitignoreBuilder::new(directory);
     if let Some(e) = builder.add(&file) {

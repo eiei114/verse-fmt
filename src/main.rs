@@ -426,7 +426,10 @@ fn run(cli: &cli::Cli, machine: &mut Machine) -> Result<u8, String> {
                     &label,
                     Stage::Source,
                     0,
-                    "inputs exceed the 64 MiB total limit".into(),
+                    format!(
+                        "inputs exceed the {} total limit",
+                        limits::sizes::human(files::MAX_TOTAL_BYTES)
+                    ),
                     &Trace::default(),
                 ));
                 machine.refused(&failure);
@@ -582,7 +585,12 @@ fn write_failure(machine: &mut Machine, label: String, error: &str) -> String {
 fn read(reader: impl Read) -> Result<Vec<u8>, String> {
     limits::read_bounded(reader, source::MAX_SOURCE_BYTES)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "source exceeds the 8 MiB limit".into())
+        .ok_or_else(|| {
+            format!(
+                "source exceeds the {} limit",
+                limits::sizes::human(source::MAX_SOURCE_BYTES)
+            )
+        })
 }
 
 fn render(
