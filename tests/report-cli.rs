@@ -245,6 +245,50 @@ fn machine_output_is_deterministic_and_carries_no_human_text() {
 }
 
 #[test]
+fn always_overrides_no_color_while_machine_output_stays_esc_free() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "a.verse", "A:=1\n");
+    let run_with = |no_color: Option<&str>, args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_verse-fmt"));
+        command.current_dir(root).args(args);
+        match no_color {
+            Some(value) => {
+                command.env("NO_COLOR", value);
+            }
+            None => {
+                command.env_remove("NO_COLOR");
+            }
+        }
+        command.output().unwrap()
+    };
+
+    // The documented precedence: `always` emits ANSI even with NO_COLOR set.
+    let out = run_with(Some("1"), &[".", "--diff", "--color", "always"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.contains(&b'\x1b'), "{out:?}");
+
+    // Machine output never carries ANSI, with NO_COLOR set or unset.
+    for no_color in [None, Some("1")] {
+        let out = run_with(
+            no_color,
+            &[
+                ".",
+                "--check",
+                "--color",
+                "always",
+                "--output-format",
+                "json",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(1), "{no_color:?}: {out:?}");
+        envelope(&out);
+        assert!(!out.stdout.contains(&b'\x1b'), "{no_color:?}: {out:?}");
+        assert!(!out.stderr.contains(&b'\x1b'), "{no_color:?}: {out:?}");
+    }
+}
+
+#[test]
 fn conflicting_combinations_fail_without_emitting_json() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
