@@ -55,6 +55,129 @@ fn discovers_sorted_unique_sources_with_explanations() {
     }
 }
 
+/// docs/cli.md: "Files are identity-deduplicated and sorted by relative
+/// forward-slash labels." A repeated or differently-spelled sibling input is
+/// one file, not two results; a same-named file in another directory is a
+/// genuinely distinct source and keeps its own entry.
+#[test]
+fn repeated_sibling_inputs_are_identity_deduplicated() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "a.verse", "A:=1\n");
+    put(root, "sub/a.verse", "A:=1\n");
+
+    for inputs in [["a.verse", "a.verse"], ["a.verse", "./a.verse"]] {
+        let out = run(
+            root,
+            &[inputs[0], inputs[1], "--check", "--output-format", "json"],
+        );
+        assert_eq!(out.status.code(), Some(1), "{inputs:?}: {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let files = report["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{inputs:?}: {report}");
+        assert_eq!(files[0]["path"], "a.verse", "{inputs:?}: {report}");
+        assert_eq!(files[0]["status"], "would-format", "{inputs:?}: {report}");
+        assert_eq!(report["summary"]["filesChecked"], 1, "{inputs:?}: {report}");
+        assert_eq!(report["summary"]["filesChanged"], 1, "{inputs:?}: {report}");
+        assert_eq!(
+            report["executionErrors"].as_array().unwrap().len(),
+            0,
+            "{inputs:?}: {report}"
+        );
+
+        // The text path prints the label exactly once.
+        let out = run(root, &[inputs[0], inputs[1], "--check"]);
+        assert_eq!(out.status.code(), Some(1), "{inputs:?}: {out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().replace('\r', ""),
+            "a.verse\n",
+            "{inputs:?}"
+        );
+    }
+
+    // Identity dedupe never collapses distinct files that share a name.
+    let out = run(
+        root,
+        &[
+            "sub/a.verse",
+            "a.verse",
+            "--check",
+            "--output-format",
+            "json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{report}");
+    assert_eq!(files[0]["path"], "a.verse", "{report}");
+    assert_eq!(files[1]["path"], "sub/a.verse", "{report}");
+    assert_eq!(report["summary"]["filesChecked"], 2, "{report}");
+}
+
+/// Identity dedupe, not path-string dedupe: a hard-linked alias keeps its own
+/// canonical path but shares one file identity, so keying the `src/files.rs`
+/// guard on the label instead would report the same source twice.
+#[test]
+fn hard_linked_alias_inputs_report_one_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "a.verse", "A:=1\n");
+    fs::hard_link(root.join("a.verse"), root.join("alias.verse")).unwrap();
+
+    let out = run(
+        root,
+        &[
+            "a.verse",
+            "alias.verse",
+            "--check",
+            "--output-format",
+            "json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{report}");
+    assert_eq!(files[0]["path"], "a.verse", "{report}");
+    assert_eq!(report["summary"]["filesChecked"], 1, "{report}");
+    assert_eq!(
+        report["executionErrors"].as_array().unwrap().len(),
+        0,
+        "{report}"
+    );
+}
+
+/// The write path shares discovery, so a repeated input is one write, not a
+/// second `formatted` entry. Safe replacement is verified only on Windows
+/// (see tests/write-cli.rs), so this runs where writes can succeed.
+#[cfg(windows)]
+#[test]
+fn repeated_sibling_inputs_are_written_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "a.verse", "A:=1\n");
+
+    let out = run(
+        root,
+        &["a.verse", "a.verse", "--write", "--output-format", "json"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{report}");
+    assert_eq!(files[0]["path"], "a.verse", "{report}");
+    assert_eq!(files[0]["status"], "formatted", "{report}");
+    assert_eq!(report["summary"]["filesChecked"], 1, "{report}");
+    assert_eq!(report["summary"]["filesChanged"], 1, "{report}");
+    assert_eq!(
+        report["executionErrors"].as_array().unwrap().len(),
+        0,
+        "{report}"
+    );
+    assert_eq!(fs::read(root.join("a.verse")).unwrap(), b"A := 1\n");
+}
+
 #[test]
 fn project_beneath_generated_names_still_protects_its_own_generated_content() {
     let temp = tempfile::tempdir().unwrap();
