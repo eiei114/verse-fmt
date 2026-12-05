@@ -115,6 +115,39 @@ fn repeated_sibling_inputs_are_identity_deduplicated() {
     assert_eq!(report["summary"]["filesChecked"], 2, "{report}");
 }
 
+/// Identity dedupe, not path-string dedupe: a hard-linked alias keeps its own
+/// canonical path but shares one file identity, so keying the `src/files.rs`
+/// guard on the label instead would report the same source twice.
+#[test]
+fn hard_linked_alias_inputs_report_one_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "a.verse", "A:=1\n");
+    fs::hard_link(root.join("a.verse"), root.join("alias.verse")).unwrap();
+
+    let out = run(
+        root,
+        &[
+            "a.verse",
+            "alias.verse",
+            "--check",
+            "--output-format",
+            "json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{report}");
+    assert_eq!(files[0]["path"], "a.verse", "{report}");
+    assert_eq!(report["summary"]["filesChecked"], 1, "{report}");
+    assert_eq!(
+        report["executionErrors"].as_array().unwrap().len(),
+        0,
+        "{report}"
+    );
+}
+
 /// The write path shares discovery, so a repeated input is one write, not a
 /// second `formatted` entry. Safe replacement is verified only on Windows
 /// (see tests/write-cli.rs), so this runs where writes can succeed.
