@@ -135,10 +135,10 @@ pwsh -NoProfile -File scripts/verify.ps1
 cargo run -- --help
 ```
 
-Python 3 (`python` on PATH) is a prerequisite for `verify.ps1`: it also runs the
-helper-script unit tests in `tests/test_package.py` and `tests/test_benchmark.py`
-via `python -m unittest`, and a missing `python` fails verification instead of
-skipping them.
+Python 3.9 or later (`python` on PATH) is a prerequisite for `verify.ps1`: it also
+runs the helper-script unit tests in `tests/test_package.py` and
+`tests/test_benchmark.py` via `python -m unittest`, and a missing `python` fails
+verification instead of skipping them.
 
 `verify.ps1` runs the pinned-toolchain checks plus `scripts/verify-json.ps1`,
 which validates real release-binary JSON output for exit 0/1/2 against

@@ -4,9 +4,9 @@
 # ProcessStartInfo.ArgumentList and Test-Json -SchemaFile, which Windows
 # PowerShell 5.1 lacks. Declaring it here fails immediately on 5.1 instead of
 # after the whole Rust build.
-# Python 3 (`python` on PATH) is also required: the helper-script unit tests in
-# tests/test_package.py and tests/test_benchmark.py run at the end, and a missing
-# python fails verification instead of skipping them.
+# Python 3.9 or later (`python` on PATH) is also required: the helper-script unit
+# tests in tests/test_package.py and tests/test_benchmark.py run at the end, and a
+# missing python fails verification instead of skipping them.
 $ErrorActionPreference = 'Stop'
 $saved = @{ Path = $env:Path; RUSTUP_TOOLCHAIN = $env:RUSTUP_TOOLCHAIN; RUSTC = $env:RUSTC; RUSTDOC = $env:RUSTDOC }
 Push-Location (Split-Path -Parent $PSScriptRoot)
@@ -48,7 +48,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'JSON report contract failed' }
     # Helper-script regressions must fail the one command CI runs, not land green.
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-        throw 'python is a prerequisite: install Python 3 and put python on PATH so the helper-script unit tests (tests/test_package.py, tests/test_benchmark.py) can run'
+        throw 'python 3.9+ is a prerequisite: install Python 3.9 or later and put python on PATH so the helper-script unit tests (tests/test_package.py, tests/test_benchmark.py) can run'
     }
     & python -X utf8 -m unittest discover -s tests -p 'test_*.py' -v
     if ($LASTEXITCODE -ne 0) { throw 'Helper-script unit tests failed' }
