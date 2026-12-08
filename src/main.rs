@@ -519,11 +519,15 @@ fn run(cli: &cli::Cli, machine: &mut Machine) -> Result<u8, String> {
     // `--write` already does: a clean tree otherwise prints nothing at all, so a
     // CI log cannot tell "checked 800 files, none needed formatting" from
     // "checked nothing". The report is flushed first so a merged `2>&1` log
-    // still reads the file list or diff before the line that counts it. The
-    // machine format stays one envelope and carries the same counts in
-    // `summary`, so it never prints this line.
+    // still reads the file list or diff before the line that counts it, and a
+    // flush that fails keeps the run incomplete: it errors out instead of
+    // claiming a scope whose report the caller never received. The machine
+    // format stays one envelope and carries the same counts in `summary`, so it
+    // never prints this line.
     if !machine_mode && (cli.check || cli.diff) {
-        drop(stdout);
+        if let Some(mut stdout) = stdout {
+            stdout.flush().map_err(|e| e.to_string())?;
+        }
         let verb = if cli.diff { "would change" } else { "changed" };
         eprintln!("checked {checked} file(s), {verb} {changed}");
     }
