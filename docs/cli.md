@@ -124,7 +124,8 @@ search. One config applies to the entire invocation; nested configs never merge.
 The root for exclude patterns and labels is the config parent, otherwise CWD.
 `--show-config` prints effective settings and source/root comments without source
 processing. Unknown top-level, files or format keys fail; the sibling `[lint]`
-table is tolerated without validating its rule settings.
+table is tolerated without validating its rule settings. The tolerated `[lint]`
+table is never echoed by `--show-config`.
 
 Excludes are relative forward-slash globs; no negation, drive prefixes or
 backslashes. Local parent/nested `.gitignore` files and negation are supported;

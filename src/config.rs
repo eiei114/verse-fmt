@@ -19,7 +19,9 @@ pub struct Settings {
     pub schema_version: u32,
     pub files: Files,
     pub format: format::Options,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // Tolerated for the sibling linter, never validated and never echoed by
+    // --show-config, which prints effective formatter settings only.
+    #[serde(skip_serializing)]
     pub lint: Option<toml::Table>,
 }
 
