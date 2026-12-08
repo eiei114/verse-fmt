@@ -136,8 +136,10 @@ fn show_config_keeps_stdin_filepath_as_the_documented_exception() {
 }
 
 /// Exit 1 means a change is pending and exit 0 means the tree is clean. In text
-/// mode `--check` names the pending files on stdout and keeps stderr silent, so
-/// a CI author can pipe the list straight into another tool.
+/// mode `--check` names the pending files on stdout, so a CI author can pipe the
+/// list straight into another tool, and reports the scope it covered on stderr,
+/// so a clean run is not indistinguishable from a run that checked nothing
+/// (docs/cli.md).
 #[test]
 fn check_names_pending_files_on_stdout_and_exits_one() {
     let directory = tempfile::tempdir().unwrap();
@@ -148,16 +150,23 @@ fn check_names_pending_files_on_stdout_and_exits_one() {
     let out = cli_in(root, &[".", "--check"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(out.stdout, b"dirty.verse\n", "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        "checked 2 file(s), changed 1"
+    );
 
     let out = cli_in(root, &["clean.verse", "--check"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        "checked 1 file(s), changed 0"
+    );
 }
 
 /// `--diff` shares the check exit codes, puts the unified diff on stdout and
-/// leaves every byte on disk alone; a clean tree exits 0 with empty stdout.
+/// leaves every byte on disk alone; a clean tree exits 0 with empty stdout. Its
+/// summary says `would change`, because a diff applies nothing.
 #[test]
 fn diff_prints_a_pending_change_without_writing_and_exits_one() {
     let directory = tempfile::tempdir().unwrap();
@@ -166,7 +175,10 @@ fn diff_prints_a_pending_change_without_writing_and_exits_one() {
 
     let out = cli_in(root, &[".", "--diff"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        "checked 1 file(s), would change 1"
+    );
     let diff = String::from_utf8(out.stdout).unwrap();
     assert!(diff.contains("--- a/dirty.verse"), "{diff}");
     assert!(diff.contains("+++ b/dirty.verse"), "{diff}");
@@ -179,7 +191,76 @@ fn diff_prints_a_pending_change_without_writing_and_exits_one() {
     let out = cli_in(clean.path(), &[".", "--diff"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap().trim(),
+        "checked 1 file(s), would change 0"
+    );
+}
+
+/// The summary is a stderr line, never part of either report: `--check` stdout
+/// stays the changed-file list and `--diff` stdout stays the diff, so a redirect
+/// of stdout is still machine-usable. `--verbose` exclusion reasons keep
+/// preceding it on stderr.
+#[test]
+fn the_read_only_summary_stays_out_of_stdout() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("dirty.verse"), b"A:=1\n").unwrap();
+
+    let out = cli_in(root, &[".", "--check", "--verbose"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.stdout, b"dirty.verse\n", "{out:?}");
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        log.trim().lines().last().unwrap(),
+        "checked 1 file(s), changed 1"
+    );
+
+    let out = cli_in(root, &[".", "--diff"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let diff = String::from_utf8(out.stdout).unwrap();
+    assert!(!diff.contains("checked "), "{diff}");
+    assert!(diff.ends_with("+A := 1\n"), "{diff}");
+}
+
+/// `--output-format json` keeps stdout to exactly one envelope, which reports the
+/// same counts in `summary`; the text summary belongs to text mode alone
+/// (docs/cli.md, docs/report-contract.md).
+#[test]
+fn json_reports_the_counts_in_the_envelope_and_prints_no_summary() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("dirty.verse"), b"A:=1\n").unwrap();
+    std::fs::write(root.join("clean.verse"), b"B := 2\n").unwrap();
+
+    let out = cli_in(root, &[".", "--check", "--output-format", "json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(!stdout.contains("checked "), "{stdout}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(report.is_object(), "{stdout}");
+    assert_eq!(report["summary"]["filesChecked"], 2, "{stdout}");
+    assert_eq!(report["summary"]["filesChanged"], 1, "{stdout}");
+}
+
+/// A refusal means the scope never completed, so the run exits 2 with its own
+/// diagnostic and no summary line in either read-only mode (docs/cli.md).
+#[test]
+fn a_refused_source_exits_two_without_a_summary() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("dirty.verse"), b"A:=1\n").unwrap();
+    std::fs::write(root.join("broken.verse"), b"<# unterminated\n").unwrap();
+
+    for mode in ["--check", "--diff"] {
+        let out = cli_in(root, &[".", mode]);
+        assert_eq!(out.status.code(), Some(2), "{mode}: {out:?}");
+        assert!(out.stdout.is_empty(), "{mode}: {out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("unterminated block comment"), "{error}");
+        assert!(!error.contains("checked "), "{mode}: {error}");
+    }
 }
 
 /// The `--write` summary belongs to stderr alone, so stdout stays free for a

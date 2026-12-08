@@ -12,7 +12,17 @@ Exit codes: 0 success/unchanged; 1 check or diff found changes; 2 input, config,
 unsupported syntax, invariant, resource or I/O failure. Errors dominate changes.
 All inputs are analyzed before source/diff output or writes; formatter failures
 do not print partial formatted source. Errors and `--verbose` exclusion reasons
-go to stderr. `--color auto|always|never` affects diagnostics/diff, never source.
+go to stderr, and so does the scope summary of a completed run: text-mode
+`--check` prints `checked N file(s), changed M`, text-mode `--diff` prints
+`checked N file(s), would change M`, and `--write` prints
+`checked N file(s), changed M` once its writes are done. A read-only run is
+therefore never silent on a clean tree, so a log can tell "checked 800 files,
+none needed formatting" from "checked nothing"; `--check` stdout stays the
+changed-file list and `--diff` stdout stays the unified diff. A run that exits 2
+— a refusal, a limit or an I/O failure — prints no summary, because its scope
+never completed, and `--output-format json` prints none either: the envelope's
+`summary` already carries the same counts.
+`--color auto|always|never` affects diagnostics/diff, never source.
 Auto respects `NO_COLOR` and terminal detection. On Windows, it enables virtual
 terminal processing for the selected console stream; if that mode cannot be
 enabled, Auto disables color for that stream.

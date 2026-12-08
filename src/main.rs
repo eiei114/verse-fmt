@@ -479,11 +479,12 @@ fn run(cli: &cli::Cli, machine: &mut Machine) -> Result<u8, String> {
         eprintln!("checked {checked} file(s), changed {changed}");
         return Ok(0);
     }
-    let mut changed = false;
+    let mut changed = 0;
     let machine_mode = cli.output_format == cli::OutputFormat::Json;
+    let checked = analyzed.len();
     let mut stdout = (!machine_mode).then(|| std::io::stdout().lock());
     for (item, _) in analyzed {
-        changed |= item.different;
+        changed += usize::from(item.different);
         let Some(stdout) = stdout.as_mut() else {
             continue;
         };
@@ -514,7 +515,23 @@ fn run(cli: &cli::Cli, machine: &mut Machine) -> Result<u8, String> {
                 .map_err(|e| e.to_string())?;
         }
     }
-    Ok(u8::from(changed && (cli.check || cli.diff)))
+    // A completed read-only text run reports the scope it covered, the way
+    // `--write` already does: a clean tree otherwise prints nothing at all, so a
+    // CI log cannot tell "checked 800 files, none needed formatting" from
+    // "checked nothing". The report is flushed first so a merged `2>&1` log
+    // still reads the file list or diff before the line that counts it, and a
+    // flush that fails keeps the run incomplete: it errors out instead of
+    // claiming a scope whose report the caller never received. The machine
+    // format stays one envelope and carries the same counts in `summary`, so it
+    // never prints this line.
+    if !machine_mode && (cli.check || cli.diff) {
+        if let Some(mut stdout) = stdout {
+            stdout.flush().map_err(|e| e.to_string())?;
+        }
+        let verb = if cli.diff { "would change" } else { "changed" };
+        eprintln!("checked {checked} file(s), {verb} {changed}");
+    }
+    Ok(u8::from(changed > 0 && (cli.check || cli.diff)))
 }
 
 struct PendingWrite {
