@@ -382,6 +382,94 @@ fn show_config_accepts_utf8_bom() {
     assert_eq!(config["format"]["line-ending"].as_str(), Some("crlf"));
 }
 
+/// docs/cli.md: "For virtual stdin, start at the virtual file's parent."
+/// `--show-config --stdin-filepath …` answers which configuration a stdin run
+/// for that virtual file would use, without reading any source, and an
+/// explicit `--config` still overrides the search.
+#[test]
+fn show_config_searches_from_the_virtual_stdin_filepath_parent() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "verse.toml", "[format]\nline-ending='crlf'\n");
+    put(root, "sub/verse.toml", "[format]\nline-ending='lf'\n");
+
+    let out = run(
+        root,
+        &["--show-config", "--stdin-filepath", "sub/virtual.verse"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let sub_config = fs::canonicalize(root.join("sub/verse.toml")).unwrap();
+    assert!(
+        text.starts_with(&format!(
+            "# source: {:?}\n# root: {:?}\n",
+            sub_config.display().to_string(),
+            sub_config.parent().unwrap()
+        )),
+        "{text}"
+    );
+    let config: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(config["format"]["line-ending"].as_str(), Some("lf"));
+    assert!(!root.join("sub/virtual.verse").exists());
+
+    // Without the virtual path the same invocation searches from the current
+    // directory, so the two answers differ exactly as the virtual path says.
+    let bare = run(root, &["--show-config"]);
+    assert_eq!(bare.status.code(), Some(0), "{bare:?}");
+    let bare_text = String::from_utf8(bare.stdout.clone()).unwrap();
+    let root_config = fs::canonicalize(root.join("verse.toml")).unwrap();
+    assert!(
+        bare_text.starts_with(&format!(
+            "# source: {:?}\n# root: {:?}\n",
+            root_config.display().to_string(),
+            root_config.parent().unwrap()
+        )),
+        "{bare_text}"
+    );
+    let config: toml::Value = toml::from_str(&bare_text).unwrap();
+    assert_eq!(config["format"]["line-ending"].as_str(), Some("crlf"));
+    assert_ne!(text, bare_text);
+
+    // An explicit --config beats both the virtual path and the cwd search.
+    let explicit = run(
+        root,
+        &[
+            "--show-config",
+            "--stdin-filepath",
+            "sub/virtual.verse",
+            "--config",
+            "verse.toml",
+        ],
+    );
+    assert_eq!(explicit.status.code(), Some(0), "{explicit:?}");
+    assert_eq!(explicit.stdout, bare.stdout, "{explicit:?}");
+}
+
+/// `--show-config` only searches for a configuration: a virtual path whose
+/// directories do not exist neither fails nor reads any file, and the search
+/// still finds the configuration above it.
+#[test]
+fn show_config_accepts_a_nonexistent_virtual_stdin_filepath() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "verse.toml", "[format]\nline-ending='lf'\n");
+
+    let out = run(
+        root,
+        &[
+            "--show-config",
+            "--stdin-filepath",
+            "missing/dir/virtual.verse",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    let config: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(config["format"]["line-ending"].as_str(), Some("lf"));
+    assert_eq!(out.stdout, run(root, &["--show-config"]).stdout);
+    assert!(!root.join("missing").exists());
+}
+
 #[test]
 fn invalid_utf8_config_refuses_write_without_changing_source() {
     let temp = tempfile::tempdir().unwrap();
