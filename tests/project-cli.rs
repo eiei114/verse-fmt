@@ -365,6 +365,67 @@ fn show_config_validates_own_keys_but_tolerates_sibling_keys() {
     }
 }
 
+/// docs/cli.md: "the sibling `[lint]` table is tolerated without validating
+/// its rule settings" and "The tolerated `[lint]` table is never echoed by
+/// `--show-config`." Arbitrary linter keys must format normally, while the
+/// effective-settings output carries only this tool's own settings.
+#[test]
+fn lint_table_is_tolerated_for_formatting_but_hidden_from_show_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "verse.toml",
+        "schema-version = 1\n[format]\nline-ending = 'lf'\n\
+         [lint]\nno-warn = [\"SomeRule\"]\nseverity = \"warn\"\n",
+    );
+    put(root, "a.verse", "A:=1\r\n");
+    let out = run(root, &["a.verse"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"A := 1\n");
+
+    let out = run(root, &["--show-config"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("# source: "), "{text}");
+    assert!(text.contains("\n# root: "), "{text}");
+    // Check the settings body, not the source/root comment paths.
+    let body = text.lines().skip(2).collect::<Vec<_>>().join("\n");
+    for absent in ["lint", "severity", "no-warn", "SomeRule"] {
+        assert!(!body.contains(absent), "{text}");
+    }
+    assert!(body.contains("[files]"), "{text}");
+    assert!(body.contains("[format]"), "{text}");
+    let config: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(config["schema-version"].as_integer(), Some(1));
+    assert_eq!(config["format"]["line-ending"].as_str(), Some("lf"));
+}
+
+/// The tolerance is scoped to `lint` alone: an unknown top-level key beside a
+/// valid `[lint]` table still fails with the existing unknown-field message.
+#[test]
+fn unknown_top_level_key_beside_lint_table_still_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "verse.toml",
+        "unknown = 1\n[lint]\nno-warn = [\"SomeRule\"]\nseverity = \"warn\"\n",
+    );
+    put(root, "a.verse", "A:=1\n");
+    for args in [&["--show-config"][..], &["a.verse"][..]] {
+        let out = run(root, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("configuration "), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("unknown field `unknown`"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
 #[test]
 fn show_config_accepts_utf8_bom() {
     let temp = tempfile::tempdir().unwrap();
