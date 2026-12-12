@@ -47,10 +47,10 @@ It does not claim convergence: only the linter's paired run proves that.
 
 ### Invocation
 
-Both commands below need PowerShell 7 and Windows x64, and are run from this
-repository's checkout with the linter checked out beside it at `..\verse-lint`.
-The paired harness refuses either checkout when it has uncommitted changes, so
-run it on a clean tree.
+Both commands are run from a PowerShell 7 session in this repository's
+checkout. The second one also needs Windows x64 and the linter checked out
+beside this repository at `..\verse-lint`; it refuses both checkouts when
+either has uncommitted changes, so run it on a clean tree.
 
 The declaration check above, on its own:
 
@@ -65,8 +65,10 @@ line, `parity: <field>: <reason>`, naming the field that drifted.
 
 The paired convergence check is the linter's harness, run from here against that
 sibling path. Each `cargo` invocation builds with the channel its own
-`rust-toolchain.toml` pins; do not override `RUSTUP_TOOLCHAIN`, because the
-harness records the two binaries it ran by hash.
+`rust-toolchain.toml` pins. Do not set `RUSTUP_TOOLCHAIN` to another channel:
+the pair contract assumes both binaries came from those pins, and the report
+records the hashes of the binaries a run actually used rather than checking
+them.
 
 ```powershell
 cargo build --release --locked --target x86_64-pc-windows-msvc
@@ -83,15 +85,19 @@ The report stays outside both checkouts, so a verification run leaves them
 clean. `--update-pin`, which rewrites the linter's `parity.json` from a complete
 successful run, is that repository's procedure and is documented there.
 
-The paired run passes with exit code `0`, a stdout JSON report whose
-`cases_passed` equals its `cases_total`, and the same report at `--output`. It
-fails with exit code `1` and one stderr line naming the cause: `paired
-convergence failed: <case-id>: <reason>` when a case did not converge,
-`formatter corpus revision/hash mismatch: <observed> (parity.json declares
-<declared>)` when the two declarations disagree about the corpus, `paired
-verification requires clean <role> checkout: <path>` on a dirty tree, or
-`missing built linter binary: <path>` when the sibling release build is absent.
-A missing or malformed argument exits `2` with the harness usage instead.
+The paired run passes with exit code `0`, a stdout JSON summary whose
+`cases_passed` equals its `cases_total`, and the full per-case report,
+`case_results` included, at `--output`. It fails with exit code `1` and one
+stderr line naming the cause: `paired convergence failed: <case-id>: <reason>`
+when a case did not converge, `formatter corpus revision/hash mismatch:
+<observed> (parity.json declares <declared>)` when the two declarations disagree
+about the corpus, `paired verification requires clean formatter checkout:
+<path>` or `paired verification requires clean linter checkout: <path>` on a
+dirty tree, or `missing built linter binary: <path>` when the sibling release
+build is absent. It also fails with exit code `1`, naming the item, when the
+linter's `parity.json` is missing or malformed, or when its declared golden
+count disagrees with the corpus. A missing or malformed argument exits `2` with
+the harness usage instead.
 
 A refusal or a mismatch is not a release blocker only when
 `docs/grammar-coverage.md` documents it: that table records the forms this
