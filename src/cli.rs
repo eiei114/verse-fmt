@@ -85,6 +85,12 @@ impl Cli {
                     .into(),
             );
         }
+        if self.explain && self.show_config {
+            return Err(
+                "--explain cannot be combined with --show-config; --show-config prints TOML and --explain describes refusals, so only one may be used"
+                    .into(),
+            );
+        }
         if self.paths.is_empty() && !self.show_config {
             return Err(
                 "no input; use verse-fmt <file>, or verse-fmt . --check (see --help)".into(),

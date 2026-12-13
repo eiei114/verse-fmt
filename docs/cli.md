@@ -35,11 +35,11 @@ success path; every formatter diagnostic that names a stage gained the stable
 `[stage=…]` marker described below: a refusal, and a discovery, source-read,
 write-phase or reporting-envelope failure. Rejecting an invocation happens
 before any stage is known, so usage errors (stdin combined with paths, `--write`
-with stdin, `json` with `--diff`/`--show-config`/`--explain`, no input, a
-directory without a mode), a `--show-config` failure and a failure writing the
-ordinary stdout output (check labels, diff, formatted source) keep their
-unmarked wording. `json` writes exactly one versioned object on stdout and no
-other text;
+with stdin, `json` with `--diff`/`--show-config`/`--explain`, `--explain` with
+`--show-config`, no input, a directory without a mode), a `--show-config`
+failure and a failure writing the ordinary stdout output (check labels, diff,
+formatted source) keep their unmarked wording. `json` writes exactly one
+versioned object on stdout and no other text;
 the envelope, field meanings, path normalization, ordering and stability promise
 are in [the report contract](report-contract.md) and
 [`diagnostics.schema.json`](diagnostics.schema.json).

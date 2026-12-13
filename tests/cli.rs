@@ -95,6 +95,10 @@ fn every_invocation_rejection_exits_two_with_its_rule_on_stderr() {
             "--explain is text only and cannot be combined with --output-format json",
         ),
         (
+            vec!["--show-config", "--explain"],
+            "--explain cannot be combined with --show-config; --show-config prints TOML and --explain describes refusals, so only one may be used",
+        ),
+        (
             vec![],
             "no input; use verse-fmt <file>, or verse-fmt . --check (see --help)",
         ),
