@@ -1,5 +1,9 @@
 use std::process::Command;
 
+/// The adjacent-structure guard source `tests/diagnostics-stage.rs` already
+/// pins: two top-level statements on one line, which the pinned grammar refuses.
+const ADJACENT: &str = include_str!("fixtures/diagnostics/unseparated-adjacent-statements.verse");
+
 fn cli(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_verse-fmt"))
         .args(args)
@@ -265,6 +269,72 @@ fn a_refused_source_exits_two_without_a_summary() {
         assert!(error.contains("unterminated block comment"), "{error}");
         assert!(!error.contains("checked "), "{mode}: {error}");
     }
+}
+
+/// A refusal is not a completed scope count, so no read-only mode prints the
+/// summary line, whichever stage refused. The adjacent-structure guard is the
+/// refusal a formatter user actually meets on real source: text `--check` and
+/// text `--diff` exit 2 with the diagnostic alone on stderr, and `--output-format
+/// json` keeps stdout to exactly one envelope whose `summary` carries the counts
+/// and reports the run incomplete (docs/cli.md, docs/report-contract.md).
+#[test]
+fn a_refused_guard_source_prints_no_summary_in_any_read_only_mode() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("guard.verse"), ADJACENT).unwrap();
+    // A clean sibling shows the refusal is what suppresses the line: the scope
+    // did cover two files, so a summary would have had something to count.
+    std::fs::write(root.join("clean.verse"), b"B := 2\n").unwrap();
+
+    for mode in ["--check", "--diff"] {
+        let out = cli_in(root, &[".", mode]);
+        assert_eq!(out.status.code(), Some(2), "{mode}: {out:?}");
+        assert!(out.stdout.is_empty(), "{mode}: {out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            error.contains("ambiguous adjacent top-level statements"),
+            "{mode}: {error}"
+        );
+        assert!(error.contains("[stage=parser]"), "{mode}: {error}");
+        assert!(error.contains("[class=guard]"), "{mode}: {error}");
+        // The summary line is the only thing this run must not print, and it
+        // always starts with `checked `.
+        assert!(!error.contains("checked "), "{mode}: {error}");
+        // The refusal is the whole log: one line, so the absence above cannot
+        // pass on an empty or truncated stderr.
+        assert_eq!(error.lines().count(), 1, "{mode}: {error}");
+    }
+
+    let out = cli_in(root, &[".", "--check", "--output-format", "json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // One envelope and nothing after it: a trailing summary line would make this
+    // parse fail, so a single `from_str` pins the whole of stdout.
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(report.is_object(), "{stdout}");
+    assert!(!stdout.contains("checked "), "{stdout}");
+    assert_eq!(report["summary"]["filesChecked"], 2, "{stdout}");
+    assert_eq!(report["summary"]["filesChanged"], 0, "{stdout}");
+    assert_eq!(report["summary"]["filesUnchanged"], 1, "{stdout}");
+    assert_eq!(report["summary"]["filesRefused"], 1, "{stdout}");
+    assert_eq!(report["summary"]["complete"], false, "{stdout}");
+    let refused = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == "guard.verse")
+        .unwrap();
+    assert_eq!(refused["status"], "refused", "{stdout}");
+    assert_eq!(refused["reason"]["stage"], "parser", "{stdout}");
+    assert_eq!(refused["reason"]["class"], "guard", "{stdout}");
+    // The refusal still reaches stderr in machine mode, and it is still not a
+    // summary.
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("ambiguous adjacent top-level statements"),
+        "{error}"
+    );
+    assert!(!error.contains("checked "), "{error}");
 }
 
 /// The `--write` summary belongs to stderr alone, so stdout stays free for a
