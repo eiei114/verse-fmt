@@ -19,6 +19,12 @@ fn run_write(path: &std::path::Path) -> std::process::Output {
         .output()
         .unwrap()
 }
+/// Length in UTF-16 units, which is what MAX_PATH counts. `OsStr::len` measures
+/// the internal encoding instead, so a non-ASCII temporary directory would let a
+/// length assertion pass below the boundary it names.
+fn wide_len(path: &std::path::Path) -> usize {
+    path.as_os_str().encode_wide().count()
+}
 /// Scratch names documented in `docs/write-safety.md`: `.verse-write-*` staged
 /// candidates and `.verse-backup-*` recovery directories. A refusal must leave
 /// neither behind next to the source it declined to replace.
@@ -162,14 +168,13 @@ fn unicode_directory_write_is_byte_identical_and_preserves_metadata() {
 fn path_over_240_characters_writes_or_refuses_without_stray_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut folder = dir.path().to_path_buf();
-    while folder.join("source.verse").as_os_str().len() <= 240 {
+    while wide_len(&folder.join("source.verse")) <= 240 {
         folder = folder.join("long-directory-abcdefghijklmnop");
     }
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join("source.verse");
     fs::write(&path, b"A:=1  \n").unwrap();
-    // OsStr::len counts UTF-16 units here, so this is a real Windows length.
-    assert!(path.as_os_str().len() > 240, "{}", path.display());
+    assert!(wide_len(&path) > 240, "{}", path.display());
     let out = run_write(&path);
     let (status, stdout) = (out.status, out.stdout);
     let stderr = String::from_utf8(out.stderr).unwrap();
