@@ -729,3 +729,33 @@ fn a_successful_write_promotes_only_replaced_files_to_formatted() {
     assert_eq!(fs::read(root.join("a.verse")).unwrap(), b"A := 1\n");
     assert_eq!(fs::read(root.join("b.verse")).unwrap(), b"B := 2\n");
 }
+
+/// The `--write` scope summary is a text-mode line only. A caller that asked for
+/// the envelope already holds `summary.filesChecked` and `summary.filesChanged`,
+/// so printing the same counts on stderr as well makes a merged `2>&1` log count
+/// the writes twice. Text mode keeps exactly the one line it always printed.
+#[test]
+fn a_json_write_prints_no_scope_summary_on_stderr() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "a.verse", "A:=1\n");
+    put(root, "b.verse", "B := 2\n");
+
+    let out = run(root, &[".", "--write", "--output-format", "json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+    assert!(!stderr.contains("checked "), "{stderr}");
+    assert_eq!(stderr, "", "a clean json write must keep stderr empty");
+    let report = envelope(&out);
+    assert_eq!(report["summary"]["filesChecked"], 2, "{report}");
+    assert_eq!(report["summary"]["filesChanged"], 1, "{report}");
+    assert_eq!(report["summary"]["complete"], true, "{report}");
+
+    // Text mode: the same work still reports its scope, once, on stderr.
+    fs::write(root.join("a.verse"), "A:=3\n").unwrap();
+    let out = run(root, &[".", "--write"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+    assert_eq!(stderr, "checked 2 file(s), changed 1\n", "{stderr}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}

@@ -14,7 +14,7 @@ All inputs are analyzed before source/diff output or writes; formatter failures
 do not print partial formatted source. Errors and `--verbose` exclusion reasons
 go to stderr, and so does the scope summary of a completed run: text-mode
 `--check` prints `checked N file(s), changed M`, text-mode `--diff` prints
-`checked N file(s), would change M`, and `--write` prints
+`checked N file(s), would change M`, and text-mode `--write` prints
 `checked N file(s), changed M` once its writes are done. A read-only run is
 therefore never silent on a clean tree, so a log can tell "checked 800 files,
 none needed formatting" from "checked nothing"; `--check` stdout stays the

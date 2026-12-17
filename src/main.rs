@@ -458,6 +458,7 @@ fn run(cli: &cli::Cli, machine: &mut Machine) -> Result<u8, String> {
             return Err(lines.join("\n"));
         }
     }
+    let machine_mode = cli.output_format == cli::OutputFormat::Json;
     if cli.write {
         let checked = analyzed.len();
         let mut pending = Vec::new();
@@ -476,11 +477,16 @@ fn run(cli: &cli::Cli, machine: &mut Machine) -> Result<u8, String> {
         }
         let changed = pending.len();
         commit_all(machine, pending)?;
-        eprintln!("checked {checked} file(s), changed {changed}");
+        // The machine format stays one envelope and carries the same counts in
+        // `summary`, so a caller that reads both streams never counts the writes
+        // twice: `--write` keeps its line only in text mode, the same gate the
+        // read-only summary below uses.
+        if !machine_mode {
+            eprintln!("checked {checked} file(s), changed {changed}");
+        }
         return Ok(0);
     }
     let mut changed = 0;
-    let machine_mode = cli.output_format == cli::OutputFormat::Json;
     let checked = analyzed.len();
     let mut stdout = (!machine_mode).then(|| std::io::stdout().lock());
     for (item, _) in analyzed {
