@@ -169,7 +169,14 @@ try {
     Assert-Equal $byPath['nested folder/ok.verse'].status 'unchanged' 'unchanged status after write'
     $written = (Get-Content -LiteralPath (Join-Path $project 'nested folder/needs.verse') -Raw) -replace "`r?`n$", ''
     Assert-Equal $written 'Other := 2' 'written bytes'
-    if (-not $write.Stderr.Contains('changed 1')) { throw 'human write summary missing from stderr' }
+    # The human scope summary is a text-mode line only. A json caller already
+    # reads the same counts from `summary`, so stderr must stay free of them: a
+    # log that merges both streams would otherwise count the writes twice.
+    if ($write.Stderr -match 'checked \d+ file\(s\)') {
+        throw 'a json write still printed the human scope summary on stderr'
+    }
+    Assert-Equal $report.summary.filesChecked 2 'summary.filesChecked after write'
+    Assert-Equal $report.summary.filesChanged 1 'summary.filesChanged after write'
 
     # ---- every status is reachable, and exit 2 comes back ----------------
     Set-Content -LiteralPath (Join-Path $project 'nested folder/broken.verse') -Value '<# unterminated' -NoNewline
