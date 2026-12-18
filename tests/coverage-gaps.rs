@@ -85,6 +85,76 @@ fn practical_syntax_has_golden_output_and_is_idempotent() {
     }
 }
 
+/// The `shallow-indentation` / `indentation-depth-251` fixture shape from
+/// `tests/docs-drift.rs::deep_indentation(251)`.
+fn shallow_indentation_source() -> String {
+    let mut source = String::from("F():void =\n");
+    for level in 1..=251 {
+        source.push_str(&"    ".repeat(level));
+        source.push_str("if (true):\n");
+    }
+    source.push_str(&"    ".repeat(252));
+    source.push_str("Print(\"deep\")\n");
+    source
+}
+
+/// Exact golden stdout for the 251-level indentation fixture: every one of the
+/// 251 `if (true):` levels keeps its four-space indentation and the final
+/// `Print("deep")` stays at level 252.
+fn shallow_indentation_golden_output() -> String {
+    let mut lines = Vec::with_capacity(253);
+    lines.push("F():void =".to_owned());
+    for level in 1..=251 {
+        lines.push(format!("{}if (true):", "    ".repeat(level)));
+    }
+    lines.push(format!("{}Print(\"deep\")", "    ".repeat(252)));
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn shallow_indentation_has_golden_output_and_is_idempotent() {
+    let source = shallow_indentation_source();
+    let expected = shallow_indentation_golden_output();
+
+    let dir = tempfile::tempdir().unwrap();
+    let run = |input: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_verse-fmt"))
+            .current_dir(dir.path())
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let out = run(&source);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        expected.as_bytes(),
+        "shallow-indentation golden output"
+    );
+    assert!(out.stderr.is_empty());
+
+    let first = String::from_utf8(out.stdout).expect("formatter output must be UTF-8");
+    let second = run(&first);
+    assert_eq!(second.status.code(), Some(0), "{second:?}");
+    assert_eq!(
+        second.stdout,
+        first.as_bytes(),
+        "shallow-indentation idempotence"
+    );
+    assert!(second.stderr.is_empty());
+}
+
 #[test]
 fn extreme_indentation_fails_closed_without_scanner_serialization_overflow() {
     let mut source = String::from("F():void =\n");
