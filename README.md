@@ -1,5 +1,9 @@
 # verse-fmt
 
+[![CI](https://github.com/eiei114/verse-fmt/actions/workflows/ci.yml/badge.svg)](https://github.com/eiei114/verse-fmt/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![Rust 1.97.0](https://img.shields.io/badge/rust-1.97.0-orange.svg)](rust-toolchain.toml)
+
 Conservative formatter for Epic Games' Verse language and UEFN projects.
 
 > Unreleased alpha under active implementation. File/stdin/project formatting,
@@ -24,7 +28,14 @@ cargo run -- . --write                    # modify eligible sources after prefli
 cargo run -- --show-config                # effective verse.toml settings
 cargo run -- . --check --output-format json  # one versioned JSON object on stdout
 cargo run -- . --check --explain         # executed stages and full failure chain
+cargo run -- . --check --color never     # diagnostics/diff color: auto|always|never
+cargo run -- . --check --verbose         # file-exclusion reasons on stderr
 ```
+
+`--color auto|always|never` affects diagnostics and the diff, never formatted
+source; `--verbose` explains file exclusions on stderr. The complete flag
+reference, including `--config` and `--stdin-filepath`, is
+[docs/cli.md](docs/cli.md).
 
 `--output-format text|json` selects the stdout format; `text` is the default.
 The `json` envelope, its schema and the stability promise are in the
@@ -122,6 +133,14 @@ the same language. The two tools are independent: neither depends on the other
 at runtime, each pins its own grammar snapshot, and they serve different
 purposes (formatting here, diagnostics there). They share a formatter contract
 that is checked at development time only.
+
+## Security
+
+verse-fmt only parses and formats local files or stdin. It makes no network
+requests, collects no telemetry and never sends file contents anywhere. The
+pinned tree-sitter grammar vendored under `vendor/tree-sitter-verse/` is the
+only third-party code vendored into the build. See [SECURITY.md](SECURITY.md)
+for how to report a vulnerability and what is explicitly out of scope.
 
 ## Development
 
